@@ -1,0 +1,14 @@
+<environmentvariabledefinition schemaname="ya_tsutsumi_notifymail">
+  <defaultvalue>なし</defaultvalue>
+  <description default="期限の通知の宛先。セミコロンで区切ると複数指定できる">
+    <label description="期限の通知の宛先。セミコロンで区切ると複数指定できる" languagecode="1041" />
+  </description>
+  <displayname default="Tsutsumi 期限の通知先">
+    <label description="Tsutsumi 期限の通知先" languagecode="1041" />
+  </displayname>
+  <introducedversion>1.1.0.0</introducedversion>
+  <iscustomizable>1</iscustomizable>
+  <isrequired>0</isrequired>
+  <secretstore>0</secretstore>
+  <type>100000000</type>
+</environmentvariabledefinition>
