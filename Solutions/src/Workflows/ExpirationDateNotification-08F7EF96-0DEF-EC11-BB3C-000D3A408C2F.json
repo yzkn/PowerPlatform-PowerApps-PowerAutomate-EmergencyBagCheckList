@@ -1,0 +1,350 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_commondataserviceforapps": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedcommondataserviceforapps_3f397"
+        },
+        "api": {
+          "name": "shared_commondataserviceforapps"
+        }
+      },
+      "shared_office365": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedoffice365_28e02"
+        },
+        "api": {
+          "name": "shared_office365"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        },
+        "Tsutsumi 期限の通知先 (ya_tsutsumi_notifymail)": {
+          "defaultValue": "なし",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_tsutsumi_notifymail",
+            "description": "期限の通知の宛先。セミコロンで区切ると複数指定できる"
+          }
+        },
+        "Tsutsumi 管理者のメール (ya_tsutsumi_adminmail)": {
+          "defaultValue": "なし",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_tsutsumi_adminmail",
+            "description": "フローが失敗したときの通知の宛先。「なし」にすると通知しない"
+          }
+        }
+      },
+      "triggers": {
+        "Recurrence": {
+          "recurrence": {
+            "frequency": "Day",
+            "interval": 1,
+            "timeZone": "Tokyo Standard Time",
+            "schedule": {
+              "hours": [
+                "9"
+              ],
+              "minutes": [
+                0
+              ]
+            }
+          },
+          "type": "Recurrence"
+        }
+      },
+      "actions": {
+        "ExpirationDateNotificationの処理": {
+          "runAfter": {},
+          "type": "Scope",
+          "actions": {
+            "今日": {
+              "runAfter": {},
+              "type": "Compose",
+              "inputs": "@formatDateTime(convertTimeZone(utcNow(), 'UTC', 'Tokyo Standard Time'), 'yyyy-MM-dd')"
+            },
+            "期限が近い品を一覧にする": {
+              "runAfter": {
+                "今日": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "ListRecords",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "ya_items",
+                  "$select": "ya_itemid,ya_name,ya_checked,ya_quantity,ya_requiredquantity,ya_category,ya_location,ya_expirationdate,ya_notifiedstage",
+                  "$filter": "statecode eq 0 and ya_expirationdate le @{formatDateTime(addDays(outputs('今日'), 30), 'yyyy-MM-dd')}",
+                  "$orderby": "ya_expirationdate asc"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runtimeConfiguration": {
+                "paginationPolicy": {
+                  "minimumItemCount": 100000
+                }
+              }
+            },
+            "節目を決める": {
+              "runAfter": {
+                "期限が近い品を一覧にする": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Select",
+              "inputs": {
+                "from": "@outputs('期限が近い品を一覧にする')?['body/value']",
+                "select": {
+                  "id": "@item()?['ya_itemid']",
+                  "節目": "@if(less(item()?['ya_expirationdate'], outputs('今日')), '期限切れ', if(lessOrEquals(item()?['ya_expirationdate'], formatDateTime(addDays(outputs('今日'), 7), 'yyyy-MM-dd')), '7 日以内', '30 日以内'))",
+                  "期限": "@item()?['ya_expirationdate']",
+                  "品名": "@item()?['ya_name']",
+                  "数量": "@item()?['ya_quantity']",
+                  "必要数": "@item()?['ya_requiredquantity']",
+                  "分類": "@item()?['ya_category@OData.Community.Display.V1.FormattedValue']",
+                  "保管場所": "@item()?['ya_location']",
+                  "確認済み": "@item()?['ya_checked@OData.Community.Display.V1.FormattedValue']",
+                  "通知済み": "@item()?['ya_notifiedstage']"
+                }
+              }
+            },
+            "通知する品": {
+              "runAfter": {
+                "節目を決める": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Query",
+              "description": "同じ期限の同じ節目は、1 回だけ通知する",
+              "inputs": {
+                "from": "@body('節目を決める')",
+                "where": "@not(equals(item()?['通知済み'], concat(item()?['期限'], ' ', item()?['節目'])))"
+              }
+            },
+            "通知する品があるとき": {
+              "runAfter": {
+                "通知する品": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "greater": [
+                  "@length(body('通知する品'))",
+                  0
+                ]
+              },
+              "actions": {
+                "通知先の確認": {
+                  "runAfter": {},
+                  "type": "If",
+                  "expression": {
+                    "contains": [
+                      "@parameters('Tsutsumi 期限の通知先 (ya_tsutsumi_notifymail)')",
+                      "@@"
+                    ]
+                  },
+                  "actions": {},
+                  "else": {
+                    "actions": {
+                      "通知先がないので失敗にする": {
+                        "runAfter": {},
+                        "type": "Compose",
+                        "inputs": "@int('環境変数「期限の通知先」にメールアドレスを設定してください')",
+                        "description": "わざと失敗させて、「失敗したときの処理」で管理者に知らせる"
+                      }
+                    }
+                  }
+                },
+                "HTML_テーブルの作成": {
+                  "runAfter": {
+                    "通知先の確認": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "Table",
+                  "inputs": {
+                    "from": "@body('通知する品')",
+                    "format": "HTML",
+                    "columns": [
+                      {
+                        "header": "節目",
+                        "value": "@item()?['節目']"
+                      },
+                      {
+                        "header": "期限",
+                        "value": "@item()?['期限']"
+                      },
+                      {
+                        "header": "品名",
+                        "value": "@item()?['品名']"
+                      },
+                      {
+                        "header": "数量",
+                        "value": "@item()?['数量']"
+                      },
+                      {
+                        "header": "必要数",
+                        "value": "@item()?['必要数']"
+                      },
+                      {
+                        "header": "分類",
+                        "value": "@item()?['分類']"
+                      },
+                      {
+                        "header": "保管場所",
+                        "value": "@item()?['保管場所']"
+                      },
+                      {
+                        "header": "確認済み",
+                        "value": "@item()?['確認済み']"
+                      }
+                    ]
+                  }
+                },
+                "メールの送信_(V2)": {
+                  "runAfter": {
+                    "HTML_テーブルの作成": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_office365",
+                      "operationId": "SendEmailV2",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                    },
+                    "parameters": {
+                      "emailMessage/To": "@parameters('Tsutsumi 期限の通知先 (ya_tsutsumi_notifymail)')",
+                      "emailMessage/Subject": "非常時持出品の期限のお知らせ (@{length(body('通知する品'))} 件)",
+                      "emailMessage/Body": "<p>期限が近い品と、期限が切れた品をお知らせします。</p>@{body('HTML_テーブルの作成')}<p>同じ品は、期限の 30 日前、7 日前、期限切れの後に 1 回ずつ通知します。</p>"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "通知した品ごとに": {
+                  "runAfter": {
+                    "メールの送信_(V2)": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "Foreach",
+                  "foreach": "@body('通知する品')",
+                  "runtimeConfiguration": {
+                    "concurrency": {
+                      "repetitions": 10
+                    }
+                  },
+                  "actions": {
+                    "通知した節目を記録する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_items",
+                          "recordId": "@items('通知した品ごとに')?['id']",
+                          "item/ya_notifiedstage": "@concat(items('通知した品ごとに')?['期限'], ' ', items('通知した品ごとに')?['節目'])"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            }
+          }
+        },
+        "失敗したときの処理": {
+          "runAfter": {
+            "ExpirationDateNotificationの処理": [
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "管理者のメールがあるとき": {
+              "runAfter": {},
+              "type": "If",
+              "expression": {
+                "contains": [
+                  "@parameters('Tsutsumi 管理者のメール (ya_tsutsumi_adminmail)')",
+                  "@@"
+                ]
+              },
+              "actions": {
+                "管理者に通知する": {
+                  "runAfter": {},
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_office365",
+                      "operationId": "SendEmailV2",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                    },
+                    "parameters": {
+                      "emailMessage/To": "@parameters('Tsutsumi 管理者のメール (ya_tsutsumi_adminmail)')",
+                      "emailMessage/Subject": "[Tsutsumi] 期限の通知に失敗しました",
+                      "emailMessage/Body": "<p>フロー「ExpirationDateNotification」の実行に失敗しました。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "失敗で終了する": {
+              "runAfter": {
+                "管理者のメールがあるとき": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut",
+                  "Skipped"
+                ]
+              },
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "期限の通知に失敗しました"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "templateName": null
+  },
+  "schemaVersion": "1.0.0.0"
+}
